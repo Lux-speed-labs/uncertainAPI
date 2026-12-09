@@ -8,8 +8,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from loguru import logger
+
 from uncertainAPI.core.specs import SourceSpec
-from uncertainAPI.core.types import ExecutionContext, RawPayload
+from uncertainAPI.core.types import CHECKPOINT_METADATA_KEY, ExecutionContext, RawPayload
 
 if TYPE_CHECKING:
     import httpx
@@ -51,13 +53,29 @@ class HTTPJSONAdapter:
                 params=source.params,
                 json=source.body,
             )
+            logger.info(
+                f"{source.method} {source.endpoint} -> {response.status_code}",
+                method=source.method,
+                endpoint=source.endpoint,
+                status_code=response.status_code,
+            )
             response.raise_for_status()
+            raw_body = response.text
+            headers = dict(response.headers)
+            checkpoint: dict[str, object] = {"headers": headers, "body": raw_body}
+            for name in ("etag", "last-modified", "cache-control", "expires", "vary"):
+                value = headers.get(name)
+                if value is not None:
+                    checkpoint[name] = value
             return RawPayload(
                 data=response.json(),
-                content_type=response.headers.get("content-type"),
+                content_type=headers.get("content-type"),
                 status_code=response.status_code,
-                headers=dict(response.headers),
-                metadata={"source_type": source.type},
+                headers=headers,
+                metadata={
+                    "source_type": source.type,
+                    CHECKPOINT_METADATA_KEY: checkpoint,
+                },
             )
         finally:
             if owns_client:

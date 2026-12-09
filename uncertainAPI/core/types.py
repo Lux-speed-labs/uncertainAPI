@@ -7,6 +7,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+CHECKPOINT_METADATA_KEY = "checkpoint"
+
+
 @dataclass(slots=True)
 class ExecutionContext:
     """Per-run context propagated through runtime extension points."""

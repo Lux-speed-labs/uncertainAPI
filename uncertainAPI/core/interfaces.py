@@ -129,6 +129,19 @@ class CheckpointStore(Protocol):
 
 
 @runtime_checkable
+class RecordStore(Protocol):
+    """Persist validated canonical records without coupling to a backend."""
+
+    async def put(
+        self,
+        integration_id: str,
+        execution_id: str,
+        records: Sequence[dict[str, Any]],
+    ) -> None:
+        ...
+
+
+@runtime_checkable
 class SecretResolver(Protocol):
     """Resolve an opaque secret reference at execution time."""
 
