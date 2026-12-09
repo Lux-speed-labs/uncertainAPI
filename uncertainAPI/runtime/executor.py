@@ -6,14 +6,17 @@ import uuid
 from collections.abc import Sequence
 
 from uncertainAPI.core.interfaces import (
+    CheckpointStore,
     ContractValidator,
     MappingEngine,
+    RecordStore,
     RuntimeObserver,
     SourceAdapter,
     SourceAdapterResolver,
 )
 from uncertainAPI.core.plan import IntegrationPlan
-from uncertainAPI.core.types import ExecutionContext, ExecutionResult
+from uncertainAPI.core.specs import SourceSpec
+from uncertainAPI.core.types import CHECKPOINT_METADATA_KEY, ExecutionContext, ExecutionResult
 from uncertainAPI.runtime.resolver import FirstMatchAdapterResolver
 
 
@@ -50,12 +53,16 @@ class IntegrationRuntime:
         validator: ContractValidator,
         observer: RuntimeObserver | None = None,
         adapter_resolver: SourceAdapterResolver | None = None,
+        checkpoint_store: CheckpointStore | None = None,
+        record_store: RecordStore | None = None,
     ) -> None:
         self._adapters = tuple(adapters)
         self._mapper = mapper
         self._validator = validator
         self._observer = observer or NullRuntimeObserver()
         self._adapter_resolver = adapter_resolver or FirstMatchAdapterResolver()
+        self._checkpoint_store = checkpoint_store
+        self._record_store = record_store
 
     async def execute(
         self,
@@ -72,6 +79,14 @@ class IntegrationRuntime:
         await self._observer.started(context)
 
         try:
+            checkpoint_key = _checkpoint_key(plan.integration.source)
+            if self._checkpoint_store is not None:
+                stored = await self._checkpoint_store.get(
+                    plan.integration_id,
+                    checkpoint_key,
+                )
+                if stored is not None:
+                    context.metadata[CHECKPOINT_METADATA_KEY] = stored
             adapter = await self._adapter_resolver.resolve(
                 plan.integration.source,
                 self._adapters,
@@ -88,6 +103,19 @@ class IntegrationRuntime:
                 plan.integration.contract,
                 context,
             )
+            checkpoint_update = payload.metadata.pop(CHECKPOINT_METADATA_KEY, None)
+            if self._checkpoint_store is not None and checkpoint_update is not None:
+                await self._checkpoint_store.set(
+                    plan.integration_id,
+                    checkpoint_key,
+                    checkpoint_update,
+                )
+            if self._record_store is not None:
+                await self._record_store.put(
+                    plan.integration_id,
+                    context.execution_id,
+                    validated,
+                )
             result = ExecutionResult(
                 records=validated,
                 metadata={
@@ -101,3 +129,7 @@ class IntegrationRuntime:
         except Exception as exc:
             await self._observer.failed(context, exc)
             raise
+
+
+def _checkpoint_key(source: SourceSpec) -> str:
+    return f"{source.type}:{source.method.upper()}:{source.endpoint}"
